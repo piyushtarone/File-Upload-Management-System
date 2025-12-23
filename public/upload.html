@@ -1,0 +1,169 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Drag & Drop File Upload</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="container">
+    <h1>Upload Files Here</h1>
+
+    <div id="dropzone" class="dropzone">
+      <p>Select Files from Local Storage</p>
+      <input id="fileInput" type="file" />
+    </div>
+
+    <div id="progress" class="progress" hidden>
+      <span id="progressText">Uploading...</span>
+    </div>
+
+    <h2>History</h2>
+    <div id="filesList" class="files-list">
+      <!-- populated by JS -->
+    </div>
+  </div>
+
+  <script>
+    // Adjust if backend is hosted elsewhere
+    const API_BASE = window.location.origin + '/api';
+
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    const progressEl = document.getElementById('progress');
+    const progressText = document.getElementById('progressText');
+    const filesList = document.getElementById('filesList');
+
+    ['dragenter','dragover','dragleave','drop'].forEach(evt => {
+      dropzone.addEventListener(evt, e => {
+        e.preventDefault(); e.stopPropagation();
+      });
+    });
+
+    dropzone.addEventListener('dragover', () => dropzone.classList.add('hover'));
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('hover'));
+    dropzone.addEventListener('drop', (e) => {
+      dropzone.classList.remove('hover');
+      const files = e.dataTransfer.files;
+      if (files.length) uploadFile(files[0]);
+    });
+
+    dropzone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files.length) uploadFile(fileInput.files[0]);
+    });
+
+    async function uploadFile(file) {
+      progressEl.hidden = false;
+      progressText.textContent = `Uploading ${file.name}...`;
+      const form = new FormData();
+      form.append('file', file);
+
+      try {
+        const res = await fetch(API_BASE + '/upload', {
+          method: 'POST',
+          body: form
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Upload failed');
+        progressText.textContent = 'Upload complete' ;
+        await fetchFiles();
+      } catch (err) {
+        progressText.textContent = 'Upload failed: ' + err.message;
+        console.error(err);
+      } finally {
+        setTimeout(() => { progressEl.hidden = true; progressText.textContent = ''; }, 900);
+      }
+    }
+
+    // Fetch and render files
+    async function fetchFiles() {
+      filesList.innerHTML = 'Loading...';
+      try {
+        const res = await fetch(API_BASE + '/files');
+        const files = await res.json();
+        filesList.innerHTML = '';
+        if (!files || files.length === 0) {
+          filesList.textContent = 'No files uploaded yet';
+          return;
+        }
+        files.forEach(f => {
+          const row = document.createElement('div');
+          row.className = 'file-row';
+
+          const nameWrap = document.createElement('div');
+          nameWrap.style.flex = '1';
+
+          const name = document.createElement('a');
+          // build absolute URL to file
+          name.href = new URL(f.path, window.location.origin).href;
+          name.target = '_blank';
+          name.rel = 'noopener';
+          name.textContent = f.originalName;
+          name.className = 'file-link';
+
+          const meta = document.createElement('div');
+          meta.className = 'meta';
+          const d = new Date(f.uploadDate);
+          meta.textContent = `${f.mimeType || ''} • ${Math.round(f.size/1024)} KB • ${d.toLocaleString()}`;
+
+          nameWrap.appendChild(name);
+          nameWrap.appendChild(meta);
+
+          const actions = document.createElement('div');
+          actions.className = 'actions';
+
+          // View button (opens file in new tab)
+          const viewBtn = document.createElement('a');
+          viewBtn.href = new URL(f.path, window.location.origin).href;
+          viewBtn.target = '_blank';
+          viewBtn.rel = 'noopener';
+          viewBtn.className = 'btn btn-view';
+          viewBtn.textContent = 'View';
+
+          // Delete button
+          const delBtn = document.createElement('button');
+          delBtn.className = 'btn btn-delete';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', () => onDelete(f._id, f.originalName, row, delBtn));
+
+          actions.appendChild(viewBtn);
+          actions.appendChild(delBtn);
+
+          row.appendChild(nameWrap);
+          row.appendChild(actions);
+
+          filesList.appendChild(row);
+        });
+      } catch (err) {
+        filesList.textContent = 'Could not load files';
+        console.error(err);
+      }
+    }
+
+    async function onDelete(id, originalName, rowEl, btn) {
+      const ok = confirm(`Delete "${originalName}"? This cannot be undone.`);
+      if (!ok) return;
+      btn.disabled = true;
+      btn.textContent = 'Deleting...';
+      try {
+        const res = await fetch(API_BASE + '/files/' + id, {
+          method: 'DELETE'
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Delete failed');
+        // remove row from UI
+        rowEl.remove();
+      } catch (err) {
+        alert('Delete failed: ' + err.message);
+        console.error(err);
+        btn.disabled = false;
+        btn.textContent = 'Delete';
+      }
+    }
+
+    // init
+    fetchFiles();
+  </script>
+</body>
+</html>
